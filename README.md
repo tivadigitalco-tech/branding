@@ -57,6 +57,7 @@ Pages project > Custom domains > Set up a custom domain > `branding.tivadigi.com
 2. Domain `branding.tivadigi.com.au` (path empty, covers `/api/*` too). Also add `brand-studio.pages.dev` or disable that hostname.
 3. Policy: Allow, Include > Emails (yours, staff, specific clients) or Email domain. One-time PIN login works without an identity provider.
 4. Free for up to 50 users.
+5. Set two plain variables on the Pages project: `ACCESS_TEAM_DOMAIN` (e.g. `yourteam.cloudflareaccess.com`) and `ACCESS_AUD` (the application's Audience tag). The function verifies the Access token itself and refuses every request until both are set, so a hostname Access does not cover (pages.dev, preview URLs) cannot reach the paid API.
 
 Also set a monthly spend limit in the Anthropic console.
 
