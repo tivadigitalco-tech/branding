@@ -3,7 +3,7 @@
 // (HQ answers 2xx for "/" when signed in and redirects to /login when not).
 // Static files come from ../public; POST /branding/api/generate is the Claude proxy.
 
-import { onRequestPost } from '../../functions/api/generate.js';
+import { generate } from '../../functions/api/generate.js';
 
 const BASE = '/branding';
 
@@ -22,7 +22,7 @@ export default {
 
     if (path === '/api/generate') {
       if (request.method !== 'POST') return json(405, 'method_not_allowed', 'Use POST');
-      return onRequestPost({ request, env });
+      return generate({ request, env }); // HQ session already checked above
     }
     if (path.startsWith('/api/')) return json(404, 'not_found', 'Not found');
 

@@ -8,6 +8,16 @@
 //   MAX_TOKENS         optional, default 32000
 //   ALLOWED_ORIGINS    optional, comma-separated, default https://branding.tivadigi.com.au
 //   ANTHROPIC_WORKSPACE_ID  optional; required when the key is not scoped to a workspace
+//   ACCESS_TEAM_DOMAIN, ACCESS_AUD  required for the Pages deployment: the Cloudflare
+//     Access team domain (e.g. tiva.cloudflareaccess.com) and the application's AUD tag.
+//     Without both, the Pages route refuses every request.
+//
+// Who may call it:
+// - Production is the gate Worker (gate/), which checks the Tiva HQ session and then
+//   calls generate() directly.
+// - The Pages deployment (onRequestPost) has no gate in front, and the origin check
+//   below stops browsers, not scripts. So it runs generate() only after verifying the
+//   Cloudflare Access JWT itself, signature included.
 
 const DEFAULT_MODEL = 'claude-opus-5-5';
 const DEFAULT_MAX_TOKENS = 32000;
@@ -23,7 +33,40 @@ const SYSTEM = 'You are the generation engine for Brand Studio, a branding produ
   'Follow the prompt exactly. When the prompt asks for JSON, reply with one JSON value only: ' +
   'no prose, no Markdown code fences.';
 
+// Pages entry point: only for callers Cloudflare Access has signed in.
 export async function onRequestPost({ request, env }) {
+  if (!(await accessOk(request, env))) return err(401, 'unauthorized', 'Sign in through Cloudflare Access');
+  return generate({ request, env });
+}
+
+const b64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(-s.length & 3)), c => c.charCodeAt(0));
+
+// Verifies the Cf-Access-Jwt-Assertion header: RS256 signature against the team's
+// published keys, issuer, audience and expiry. Fails closed on anything missing.
+export async function accessOk(request, env, now = Date.now()) {
+  const team = String(env.ACCESS_TEAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const aud = String(env.ACCESS_AUD || '');
+  const token = request.headers.get('Cf-Access-Jwt-Assertion') || '';
+  const parts = token.split('.');
+  if (!team || !aud || parts.length !== 3) return false;
+  try {
+    const head = JSON.parse(new TextDecoder().decode(b64url(parts[0])));
+    const claims = JSON.parse(new TextDecoder().decode(b64url(parts[1])));
+    const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    if (head.alg !== 'RS256' || claims.iss !== `https://${team}` || !auds.includes(aud) || !(claims.exp * 1000 > now)) return false;
+    const certs = await (await fetch(`https://${team}/cdn-cgi/access/certs`)).json();
+    const jwk = (certs.keys || []).find(k => k.kid === head.kid);
+    if (!jwk) return false;
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  } catch (e) {
+    console.log('Access JWT check failed', String(e));
+    return false;
+  }
+}
+
+// The generator itself. Callers must have authenticated the request already.
+export async function generate({ request, env }) {
   if (!env.ANTHROPIC_API_KEY) return err(500, 'not_configured', 'ANTHROPIC_API_KEY is not set');
 
   const allowed = (env.ALLOWED_ORIGINS || 'https://branding.tivadigi.com.au')
